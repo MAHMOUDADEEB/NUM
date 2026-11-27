@@ -109,6 +109,7 @@
   .rep th,.rep td{border:1px solid #cfcac3;padding:6px 4px;text-align:center}
   .rep th{background:#1E2227;color:#ECE8E2}
   .rep tfoot td{background:#ECE9E4;font-weight:700}
+  .rep tfoot .grand td{background:#1E2227;color:#ECE8E2;font-size:15px}
   @media print{.app,.modal,.fb-modal{display:none!important}#report{display:block}.rep{width:auto}}
   @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
@@ -202,7 +203,18 @@ const todayStr = () => { const d=new Date(); return d.getFullYear()+"-"+String(d
 
 // storage that still works if the browser blocks saving
 let memory = [];
-function loadAll(){ try{ return JSON.parse(localStorage.getItem(KEY)) || []; }catch(e){ return memory; } }
+// one row per date: entries saved on the same day are added together
+function mergeDays(list){
+  const byDate = {};
+  list.forEach(e=>{
+    const d = byDate[e.date];
+    if(!d){ byDate[e.date] = {...e}; return; }
+    FIELDS.forEach(([k])=> d[k] = num(d[k]) + num(e[k]));
+    if(e.notes) d.notes = d.notes ? d.notes + "، " + e.notes : e.notes;
+  });
+  return Object.values(byDate);
+}
+function loadAll(){ let l; try{ l = JSON.parse(localStorage.getItem(KEY)) || []; }catch(e){ l = memory; } return mergeDays(l); }
 function saveAll(list){ memory = list; try{ localStorage.setItem(KEY, JSON.stringify(list)); }catch(e){} }
 
 const dayTotal = e => FIELDS.reduce((s,[k])=>s+num(e[k]),0);
@@ -259,10 +271,13 @@ $("saveBtn").addEventListener("click", ()=>{
   const e = { id: Date.now(), date: $("date").value || todayStr(), notes: $("notes").value.trim() };
   FIELDS.forEach(([k])=> e[k] = num($("f_"+k).value));
   if(!dayTotal(e) && !e.notes){ showMsg('<i class="bi bi-exclamation-circle"></i> اكتب رقم واحد على الأقل', true); return; }
-  const all = loadAll(); all.push(e); saveAll(all);
+  const all = loadAll(), had = all.find(x=>x.date===e.date);
+  saveAll(mergeDays([...all, e]));
+  const day = loadAll().find(x=>x.date===e.date);
   FIELDS.forEach(([k])=> $("f_"+k).value = ""); $("notes").value = ""; liveTotal();
-  render(false, e.id);
-  showMsg('<i class="bi bi-check-circle-fill"></i> تم الحفظ: ' + fmt(dayTotal(e)) + " دينار");
+  render(false, had ? null : day.id);
+  const row = document.querySelector(`[data-id="${day.id}"]`); if(row) row.scrollIntoView({behavior:"smooth",block:"center"});
+  showMsg('<i class="bi bi-check-circle-fill"></i> ' + (had ? "انضاف " + fmt(dayTotal(e)) + " على يوم " + fmtDate(e.date) + "، صار مجموعه " + fmt(dayTotal(day)) : "تم الحفظ: " + fmt(dayTotal(e))) + " دينار");
 });
 
 async function del(id){
@@ -301,7 +316,10 @@ $("pdfBtn").addEventListener("click", async ()=>{
   const html = `<div class="rep"><h1>مصروف شهر ${monthNum(m)}</h1>
     <table><thead><tr><th>التاريخ</th>${FIELDS.map(([,n])=>`<th>${n}</th>`).join("")}<th>المجموع</th><th>ملاحظات</th></tr></thead>
     <tbody>${list.map(e=>`<tr><td>${fmtDate(e.date)}</td>${FIELDS.map(([k])=>`<td>${num(e[k])?fmt(e[k]):"-"}</td>`).join("")}<td><b>${fmt(dayTotal(e))}</b></td><td>${esc(e.notes||"")}</td></tr>`).join("")}</tbody>
-    <tfoot><tr><td colspan="${FIELDS.length+1}">مجموع الشهر</td><td colspan="2">${fmt(total)} دينار</td></tr></tfoot></table></div>`;
+    <tfoot>
+      <tr><td>مجموع كل بند</td>${FIELDS.map(([k])=>`<td>${fmt(list.reduce((s,e)=>s+num(e[k]),0))}</td>`).join("")}<td>${fmt(total)}</td><td></td></tr>
+      <tr class="grand"><td colspan="${FIELDS.length+1}">مجموع الشهر كامل</td><td colspan="2">${fmt(total)} دينار</td></tr>
+    </tfoot></table></div>`;
   $("report").innerHTML = html;   // used if we fall back to printing
   if(typeof html2pdf === "undefined"){ window.print(); return; }
   const el = document.createElement("div"); el.innerHTML = html;
